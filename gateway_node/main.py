@@ -1,35 +1,58 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from typing import Any
+import hashlib
 import httpx
-import redis
+import redis.asyncio as aioredis
+from redis.exceptions import RedisError
 import json
 import os
 
-
-app = FastAPI(
-    title="Gateway Node",
-    description="API Gateway that orchestrates the scraper and ranker services",
-    version="0.1.0"
-)
 
 # --- Config from environment variables ---
 SCRAPER_URL = os.getenv("SCRAPER_URL", "http://localhost:8001")
 RANKER_URL = os.getenv("RANKER_URL", "http://localhost:8002")
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_DB = int(os.getenv("REDIS_DB", "0"))
+REDIS_ENABLED = os.getenv("REDIS_ENABLED", "true").lower() != "false"
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "300"))
 
-# Cache results for 5 minutes (300 seconds)
-CACHE_TTL = 300
+# Module-level Redis client; populated at startup.
+redis_client: aioredis.Redis | None = None
 
 
-def get_redis():
-    """Return a Redis client. Returns None if Redis is unavailable."""
-    try:
-        client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
-        client.ping()
-        return client
-    except Exception:
-        return None
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Create a single Redis client at startup and close it on shutdown."""
+    global redis_client
+    if REDIS_ENABLED:
+        try:
+            client = aioredis.Redis(
+                host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB,
+                decode_responses=True
+            )
+            await client.ping()
+            redis_client = client
+        except RedisError:
+            redis_client = None
+    yield
+    if redis_client:
+        await redis_client.aclose()
+
+
+app = FastAPI(
+    title="Gateway Node",
+    description="API Gateway that orchestrates the scraper and ranker services",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+def _cache_key(url: str) -> str:
+    """Return a safe Redis cache key by hashing the raw URL."""
+    url_hash = hashlib.sha256(url.encode()).hexdigest()
+    return f"gateway:scrape-and-rank:{url_hash}"
 
 
 # --- Endpoints ---
@@ -62,8 +85,14 @@ async def check_services_health():
     }
 
     # Check Redis
-    r = get_redis()
-    health_status["redis"] = "healthy" if r else "unavailable"
+    if redis_client:
+        try:
+            await redis_client.ping()
+            health_status["redis"] = "healthy"
+        except RedisError:
+            health_status["redis"] = "unavailable"
+    else:
+        health_status["redis"] = "unavailable"
 
     async with httpx.AsyncClient(timeout=5.0) as client:
         # Check scraper
@@ -88,8 +117,8 @@ async def scrape_and_rank(url: str) -> Any:
     """
     Complete workflow: scrape a URL and return ranked results.
 
-    Results are cached in Redis for 5 minutes to avoid repeating
-    the same scrape for the same URL.
+    Results are cached in Redis for CACHE_TTL_SECONDS (default 5 minutes) to
+    avoid repeating the same scrape for the same URL.
 
     Args:
         url: URL to scrape
@@ -97,16 +126,18 @@ async def scrape_and_rank(url: str) -> Any:
     Returns:
         Ranked content items extracted from the page.
     """
-    cache_key = f"scrape-and-rank:{url}"
+    cache_key = _cache_key(url)
 
     # --- Try cache first ---
-    r = get_redis()
-    if r:
-        cached = r.get(cache_key)
-        if cached:
-            result = json.loads(cached)
-            result["from_cache"] = True
-            return result
+    if redis_client:
+        try:
+            cached = await redis_client.get(cache_key)
+            if cached:
+                result = json.loads(cached)
+                result["from_cache"] = True
+                return result
+        except RedisError:
+            pass  # Cache miss on error; proceed to live fetch
 
     # --- Call scraper ---
     try:
@@ -139,8 +170,11 @@ async def scrape_and_rank(url: str) -> Any:
             }
 
             # --- Store in cache ---
-            if r:
-                r.setex(cache_key, CACHE_TTL, json.dumps(result))
+            if redis_client:
+                try:
+                    await redis_client.setex(cache_key, CACHE_TTL_SECONDS, json.dumps(result))
+                except RedisError:
+                    pass  # Non-fatal: cache write failure
 
             return result
 
