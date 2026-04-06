@@ -4,9 +4,9 @@ Web scraping microservice for extracting data from URLs.
 
 ## Features
 
-- URL validation
-- HTML content extraction
-- Data parsing and structuring
+- SSRF-safe URL validation (blocks localhost and private IP ranges)
+- HTML content extraction (headings, paragraphs, links) via BeautifulSoup4
+- Redis caching of scrape results by URL hash (default TTL: 10 minutes)
 - Future: JavaScript rendering, proxy support, rate limiting
 
 ## Endpoints
@@ -18,7 +18,7 @@ Service information
 Health check endpoint
 
 ### `GET /scrape`
-Scrape data from a given URL
+Scrape data from a given URL. Returns cached result when available.
 
 **Parameters:**
 - `url` (query param): URL to scrape
@@ -27,29 +27,32 @@ Scrape data from a given URL
 ```json
 {
   "url": "https://example.com",
-  "message": "Scraping functionality to be implemented",
-  "data": []
+  "title": "Example Domain",
+  "data": [
+    {"type": "heading", "text": "Example Domain", "url": ""},
+    {"type": "paragraph", "text": "This domain is for use...", "url": ""},
+    {"type": "link", "text": "More information...", "url": "https://www.iana.org/domains/reserved"}
+  ]
 }
 ```
 
-## TODO: Implement Scraping Logic
+## Environment Variables
 
-### Option 1: BeautifulSoup (for static sites)
-```python
-import requests
-from bs4 import BeautifulSoup
-```
-
-### Option 2: Playwright (for JavaScript-heavy sites)
-```python
-from playwright.async_api import async_playwright
-```
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `REDIS_HOST` | `redis` | Redis host |
+| `REDIS_PORT` | `6379` | Redis port |
+| `REDIS_DB` | `0` | Redis database index |
+| `REDIS_ENABLED` | `true` | Set to `false` to disable caching |
+| `CACHE_TTL_SECONDS` | `600` | Cache TTL in seconds (10 minutes) |
 
 ## Dependencies
 
 - `fastapi` - Web framework
 - `uvicorn` - ASGI server
-- Future: `beautifulsoup4`, `requests`, or `playwright`
+- `httpx` - Async HTTP client
+- `beautifulsoup4` - HTML parsing
+- `redis>=5.0.0` - Async Redis client (`redis.asyncio`)
 
 ## Development
 

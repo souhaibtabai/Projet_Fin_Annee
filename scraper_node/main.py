@@ -1,15 +1,52 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import List
 from urllib.parse import urlparse
+import hashlib
 import httpx
+import redis.asyncio as aioredis
+from redis.exceptions import RedisError
+import json
+import os
 from bs4 import BeautifulSoup
+
+
+# --- Config from environment variables ---
+REDIS_HOST = os.getenv("REDIS_HOST", "redis")
+REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_DB = int(os.getenv("REDIS_DB", "0"))
+REDIS_ENABLED = os.getenv("REDIS_ENABLED", "true").lower() != "false"
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "600"))  # 10 minutes
+
+# Module-level Redis client; populated at startup.
+redis_client: aioredis.Redis | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Create a single Redis client at startup and close it on shutdown."""
+    global redis_client
+    if REDIS_ENABLED:
+        try:
+            client = aioredis.Redis(
+                host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB,
+                decode_responses=True
+            )
+            await client.ping()
+            redis_client = client
+        except RedisError:
+            redis_client = None
+    yield
+    if redis_client:
+        await redis_client.aclose()
 
 
 app = FastAPI(
     title="Scraper Node",
     description="Web scraping service - extracts content from URLs",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -50,6 +87,12 @@ def validate_url(url: str) -> None:
         raise HTTPException(status_code=400, detail="Requests to internal addresses are not allowed")
 
 
+def _cache_key(url: str) -> str:
+    """Return a safe Redis cache key by hashing the raw URL."""
+    url_hash = hashlib.sha256(url.encode()).hexdigest()
+    return f"scraper:scrape:{url_hash}"
+
+
 # --- Endpoints ---
 
 @app.get("/")
@@ -70,6 +113,8 @@ async def scrape(url: str):
     """
     Scrape a web page and return its title, headings, paragraphs and links.
 
+    Results are cached in Redis for CACHE_TTL_SECONDS (default 10 minutes).
+
     Args:
         url: The full URL to scrape (e.g. https://example.com)
 
@@ -77,6 +122,18 @@ async def scrape(url: str):
         Page title and a list of extracted content items.
     """
     validate_url(url)
+
+    cache_key = _cache_key(url)
+
+    # --- Try cache first ---
+    if redis_client:
+        try:
+            cached = await redis_client.get(cache_key)
+            if cached:
+                return ScrapeResponse(**json.loads(cached))
+        except RedisError:
+            pass  # Cache miss on error; proceed to live fetch
+
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             response = await client.get(url)
@@ -113,4 +170,16 @@ async def scrape(url: str):
         if text:
             items.append(ScrapedItem(type="link", text=text, url=tag["href"]))
 
-    return ScrapeResponse(url=url, title=title, data=items)
+    scrape_result = ScrapeResponse(url=url, title=title, data=items)
+
+    # --- Store in cache ---
+    if redis_client:
+        try:
+            await redis_client.setex(
+                cache_key, CACHE_TTL_SECONDS,
+                json.dumps(scrape_result.model_dump())
+            )
+        except RedisError:
+            pass  # Non-fatal: cache write failure
+
+    return scrape_result

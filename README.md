@@ -167,6 +167,17 @@ cp .env.example .env
 - `SCRAPER_URL` - Scraper service URL (default: `http://scraper:8000`)
 - `RANKER_URL` - Ranker service URL (default: `http://ranker:8000`)
 - `REDIS_HOST` - Redis host (default: `redis`)
+- `REDIS_PORT` - Redis port (default: `6379`)
+- `REDIS_ENABLED` - Enable/disable Redis caching (default: `true`)
+- `GATEWAY_CACHE_TTL_SECONDS` - Cache TTL for scrape-and-rank results (default: `300`)
+
+**Scraper Node:**
+- `REDIS_HOST` / `REDIS_PORT` / `REDIS_ENABLED` - same as above
+- `SCRAPER_CACHE_TTL_SECONDS` - Cache TTL for raw scrape results (default: `600`)
+
+**Ranker Node:**
+- `REDIS_HOST` / `REDIS_PORT` / `REDIS_ENABLED` - same as above
+- `RANKER_CACHE_TTL_SECONDS` - Cache TTL for ranking results (default: `600`)
 
 **API Keys:**
 - `GEMINI_API_KEY` - Google Gemini API key (required for AI features)
@@ -179,7 +190,7 @@ cp .env.example .env
 
 - [ ] Implement actual scraping logic (BeautifulSoup/Playwright)
 - [ ] Implement ranking algorithms
-- [ ] Add Redis caching to gateway
+- [x] Add Redis caching to gateway
 - [ ] Add authentication/authorization
 - [ ] Add rate limiting
 - [ ] Add comprehensive logging

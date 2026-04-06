@@ -7,7 +7,7 @@ API Gateway service that orchestrates requests between scraper and ranker micros
 - Routes requests to appropriate microservices
 - Health monitoring for all services
 - Inter-service communication with error handling
-- Future: Redis caching, rate limiting, authentication
+- Redis caching for `GET /scrape-and-rank` (single async client, URL-hash cache keys)
 
 ## Endpoints
 
@@ -18,13 +18,15 @@ Service information and configuration
 Health check for gateway service
 
 ### `GET /services/health`
-Check health status of all downstream services (scraper, ranker)
+Check health status of all downstream services (scraper, ranker, redis)
 
 ### `GET /scrape-and-rank`
 Complete workflow that:
-1. Calls scraper service to extract data from URL
-2. Sends scraped data to ranker service
-3. Returns ranked results
+1. Checks Redis cache by hashed URL key
+2. Calls scraper service to extract data from URL
+3. Sends scraped data to ranker service
+4. Caches the result in Redis
+5. Returns ranked results with a `from_cache` flag
 
 **Parameters:**
 - `url` (query param): URL to scrape
@@ -36,16 +38,22 @@ curl "http://localhost:8000/scrape-and-rank?url=https://example.com"
 
 ## Environment Variables
 
-- `SCRAPER_URL` - Scraper service URL (default: `http://localhost:8001`)
-- `RANKER_URL` - Ranker service URL (default: `http://localhost:8002`)
-- `REDIS_HOST` - Redis host (default: `localhost`)
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SCRAPER_URL` | `http://localhost:8001` | Scraper service URL |
+| `RANKER_URL` | `http://localhost:8002` | Ranker service URL |
+| `REDIS_HOST` | `localhost` | Redis host |
+| `REDIS_PORT` | `6379` | Redis port |
+| `REDIS_DB` | `0` | Redis database index |
+| `REDIS_ENABLED` | `true` | Set to `false` to disable caching |
+| `CACHE_TTL_SECONDS` | `300` | Cache TTL in seconds (5 minutes) |
 
 ## Dependencies
 
 - `fastapi` - Web framework
 - `uvicorn` - ASGI server
 - `httpx` - Async HTTP client for inter-service communication
-- `redis` - Redis client (for future caching)
+- `redis>=5.0.0` - Async Redis client (`redis.asyncio`)
 
 ## Development
 

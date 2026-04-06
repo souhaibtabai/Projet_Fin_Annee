@@ -1,12 +1,11 @@
 # Ranker Node
 
-Ranking and scoring microservice for processing and ordering data.
+Ranking and scoring microservice for processing and ordering scraped content items.
 
 ## Features
 
-- Rank items based on various criteria
-- Sort and filter results
-- Scoring algorithms
+- Score-based ranking (headings > paragraphs > links, boosted by text length)
+- Redis caching of ranking results by input hash (default TTL: 10 minutes)
 - Future: ML-based ranking, personalization
 
 ## Endpoints
@@ -18,46 +17,52 @@ Service information
 Health check endpoint
 
 ### `POST /rank`
-Rank a list of items
+Rank a list of content items by importance. Returns cached result when available.
 
 **Request Body:**
 ```json
 [
-  {"title": "Item 1", "score": 10},
-  {"title": "Item 2", "score": 5}
+  {"type": "heading", "text": "Example Domain", "url": ""},
+  {"type": "paragraph", "text": "This domain is for use...", "url": ""},
+  {"type": "link", "text": "More information...", "url": "https://www.iana.org/domains/reserved"}
 ]
 ```
 
 **Response:**
 ```json
 {
-  "message": "Ranking functionality to be implemented",
+  "total": 3,
   "ranked_items": [
-    {"title": "Item 1", "score": 10},
-    {"title": "Item 2", "score": 5}
+    {"type": "heading", "text": "Example Domain", "url": ""},
+    {"type": "paragraph", "text": "This domain is for use...", "url": ""},
+    {"type": "link", "text": "More information...", "url": "https://www.iana.org/domains/reserved"}
   ]
 }
 ```
 
-## TODO: Implement Ranking Logic
+## Scoring
 
-### Simple Ranking Strategies
-- Sort by score/relevance
-- Filter by threshold
-- Boost recent items
-- Keyword matching
+| Type | Base Score | Final Score |
+|------|-----------|-------------|
+| `heading` | 100 | 100 + len(text) |
+| `paragraph` | 50 | 50 + len(text) |
+| `link` | 10 | 10 + len(text) |
 
-### Advanced Strategies
-- Machine learning models
-- Collaborative filtering
-- Content-based filtering
-- Hybrid approaches
+## Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `REDIS_HOST` | `redis` | Redis host |
+| `REDIS_PORT` | `6379` | Redis port |
+| `REDIS_DB` | `0` | Redis database index |
+| `REDIS_ENABLED` | `true` | Set to `false` to disable caching |
+| `CACHE_TTL_SECONDS` | `600` | Cache TTL in seconds (10 minutes) |
 
 ## Dependencies
 
 - `fastapi` - Web framework
 - `uvicorn` - ASGI server
-- Future: `scikit-learn`, `pandas`, `numpy` for ML-based ranking
+- `redis>=5.0.0` - Async Redis client (`redis.asyncio`)
 
 ## Development
 
